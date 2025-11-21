@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Finger Recognition AI Keyboard</title>
+    <link rel="stylesheet" href="style.css">
+    <style>
+        body {
+            font-family: sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            background-color: #282c34;
+            color: white;
+            margin: 0;
+            overflow: hidden;
+        }
+        
+        #container {
+            position: relative;
+            width: 640px;
+            height: 480px;
+            border: 2px solid #61dafb;
+        }
+
+        #webcam, #outputCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        #webcam {
+            transform: scaleX(-1);
+        }
+
+        #outputCanvas {
+            background-color: transparent;
+            z-index: 10;
+        }
+
+        h1 {
+            color: #61dafb;
+        }
+
+        #output {
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 90%;
+            height: 40px;
+            background: rgba(0, 0, 0, 0.5);
+            border: 1px solid #61dafb;
+            border-radius: 5px;
+            color: white;
+            font-size: 24px;
+            text-align: left;
+            padding: 5px 10px;
+            z-index: 20;
+            box-sizing: border-box;
+        }
+        
+        #keyboard {
+            position: absolute;
+            bottom: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            background: rgba(0, 0, 0, 0.3);
+            padding: 10px;
+            border-radius: 10px;
+        }
+        
+        .k-row {
+            display: flex;
+            justify-content: center;
+            gap: 5px;
+        }
+        
+        .key {
+            width: 50px;
+            height: 50px;
+            background-color: rgba(68, 68, 68, 0.5);
+            border: 2px solid #555;
+            border-radius: 5px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            font-weight: bold;
+            color: white;
+            cursor: pointer;
+            transition: background-color 0.1s;
+        }
+        
+        .key[data-key="SPACE"] {
+            width: 270px;
+        }
+        
+        .key.hover {
+            background-color: rgba(97, 218, 251, 0.7);
+            color: #282c34;
+        }
+        
+        .key.pressed {
+            background-color: rgba(0, 255, 0, 0.8);
+            transform: scale(0.95);
+        }
+
+    </style>
+</head>
+<body>
+
+    <h1>AI Finger Recognition Keyboard</h1>
+    <p>Pinch your thumb and index finger to type!</p>
+    
+    <div id="container">
+        <div id="output"></div>
+        <div id="keyboard">
+            <div class="k-row">
+                <div class="key" data-key="Q">Q</div>
+                <div class="key" data-key="W">W</div>
+                <div class="key" data-key="E">E</div>
+                <div class="key" data-key="R">R</div>
+                <div class="key" data-key="T">T</div>
+                <div class="key" data-key="Y">Y</div>
+                <div class="key" data-key="U">U</div>
+                <div class="key" data-key="I">I</div>
+                <div class="key" data-key="O">O</div>
+                <div class="key" data-key="P">P</div>
+            </div>
+            <div class="k-row">
+                <div class="key" data-key="A">A</div>
+                <div class="key" data-key="S">S</div>
+                <div class="key" data-key="D">D</div>
+                <div class="key" data-key="F">F</div>
+                <div class="key" data-key="G">G</div>
+                <div class="key" data-key="H">H</div>
+                <div class="key" data-key="J">J</div>
+                <div class="key" data-key="K">K</div>
+                <div class="key" data-key="L">L</div>
+            </div>
+            <div class="k-row">
+                <div class="key" data-key="Z">Z</div>
+                <div class="key" data-key="X">X</div>
+                <div class="key" data-key="C">C</div>
+                <div class="key" data-key="V">V</div>
+                <div class="key" data-key="B">B</div>
+                <div class="key" data-key="N">N</div>
+                <div class="key" data-key="M">M</div>
+                <div class="key" data-key="DEL" style="width: 105px;">DELETE</div>
+            </div>
+            <div class="k-row">
+                <div class="key" data-key="SPACE">SPACE</div>
+            </div>
+        </div>
+        
+        <video id="webcam" autoplay playsinline></video>
+        <canvas id="outputCanvas"></canvas>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0/wasm/vision_bundle.js" crossorigin="anonymous"></script>
+
+    <script type="module">
+        import {
+            HandLandmarker,
+            FilesetResolver
+        } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0/vision_bundle.js";
+
+        const video = document.getElementById("webcam");
+        const canvasElement = document.getElementById("outputCanvas");
+        const canvasCtx = canvasElement.getContext("2d");
+        const outputDisplay = document.getElementById("output");
+        const keys = document.querySelectorAll(".key");
+        const canvasRect = canvasElement.getBoundingClientRect();
+
+        let handLandmarker;
+        let lastVideoTime = -1;
+        let justPressed = false;
+        let pressCooldownTimer;
+        let pressTimeout;
+        
+        const SMOOTHING = 0.7;
+        let smoothX = null;
+        let smoothY = null;
+
+        async function createHandLandmarker() {
+            const vision = await FilesetResolver.forVisionTasks(
+                "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0/wasm"
+            );
+
+            handLandmarker = await HandLandmarker.createFromOptions(vision, {
+                baseOptions: {
+                    modelAssetPath: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`,
+                    delegate: "GPU"
+                },
+                runningMode: "VIDEO",
+                numHands: 1
+            });
+
+            await enableWebcam();
+            predictWebcam();
+        }
+
+        async function enableWebcam() {
+            return new Promise((resolve, reject) => {
+                const constraints = { video: true };
+                navigator.mediaDevices.getUserMedia(constraints).then((stream) => {
+                    video.srcObject = stream;
+                    video.addEventListener("loadeddata", resolve);
+                }).catch(err => reject(err));
+            });
+        }
+        
+        function typeKey(key) {
+            if (key === "DEL") {
+                outputDisplay.textContent = outputDisplay.textContent.slice(0, -1);
+            } else if (key === "SPACE") {
+                outputDisplay.textContent += " ";
+            } else {
+                outputDisplay.textContent += key;
+            }
+        }
+
+        async function predictWebcam() {
+            canvasElement.width = video.videoWidth;
+            canvasElement.height = video.videoHeight;
+
+            let startTimeMs = performance.now();
+            if (lastVideoTime !== video.currentTime) {
+                lastVideoTime = video.currentTime;
+                const results = handLandmarker.detectForVideo(video, startTimeMs);
+
+                drawResults(results);
+            }
+
+            window.requestAnimationFrame(predictWebcam);
+        }
+
+        function drawResults(results) {
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            
+            canvasCtx.scale(-1, 1);
+            canvasCtx.translate(-canvasElement.width, 0);
+
+            keys.forEach(key => key.classList.remove("hover"));
+
+            let isPinching = false;
+            let cursorColor = "#FF0000";
+            let cursorX = 0, cursorY = 0;
+
+            if (results.landmarks && results.landmarks.length > 0) {
+                const landmarks = results.landmarks[0];
+                
+                const indexTip = landmarks[8];
+                const thumbTip = landmarks[4];
+
+                const distance = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y);
+                const pinchThreshold = 0.05;
+
+                if (distance < pinchThreshold) {
+                    isPinching = true;
+                    cursorColor = "#00FF00";
+                }
+                
+                const logicalX = (1 - indexTip.x) * canvasElement.width;
+                const logicalY = indexTip.y * canvasElement.height;
+                
+                if (smoothX === null) {
+                    smoothX = logicalX;
+                    smoothY = logicalY;
+                } else {
+                    smoothX = SMOOTHING * smoothX + (1 - SMOOTHING) * logicalX;
+                    smoothY = SMOOTHING * smoothY + (1 - SMOOTHING) * logicalY;
+                }
+
+                const canvasRect = canvasElement.getBoundingClientRect();
+                const pageX = canvasRect.left + smoothX;
+                const pageY = canvasRect.top + smoothY;
+                
+                cursorX = (1 - (smoothX / canvasElement.width)) * canvasElement.width;
+                cursorY = smoothY;
+
+                const keyRects = Array.from(keys).map(k => k.getBoundingClientRect());
+                for (let i = 0; i < keys.length; i++) {
+                    const key = keys[i];
+                    const keyRect = keyRects[i];
+                    
+                    if (pageX > keyRect.left && pageX < keyRect.right &&
+                        pageY > keyRect.top && pageY < keyRect.bottom) {
+                            
+                        key.classList.add("hover");
+                        
+                        if (isPinching && !justPressed) {
+                            justPressed = true;
+                            clearTimeout(pressCooldownTimer);
+                            pressCooldownTimer = setTimeout(() => {
+                                justPressed = false;
+                            }, 300);
+                            typeKey(key.dataset.key);
+                            
+                            key.classList.add("pressed");
+                            clearTimeout(pressTimeout);
+                            pressTimeout = setTimeout(() => {
+                                key.classList.remove("pressed");
+                            }, 200);
+                        }
+                    }
+                }
+                
+                drawConnectors(canvasCtx, landmarks, HandLandmarker.HAND_CONNECTIONS, {
+                    color: "#FFFFFF",
+                    lineWidth: 3
+                });
+                drawLandmarks(canvasCtx, landmarks, { color: "#61dafb", radius: 5 });
+                
+                canvasCtx.beginPath();
+                canvasCtx.arc(cursorX, cursorY, 15, 0, 2 * Math.PI);
+                canvasCtx.fillStyle = cursorColor;
+                canvasCtx.fill();
+                canvasCtx.strokeStyle = "white";
+                canvasCtx.lineWidth = 2;
+                canvasCtx.stroke();
+            }
+            canvasCtx.restore();
+        }
+
+        function drawLandmarks(ctx, landmarks, style) {
+            ctx.fillStyle = style.color;
+            for (const landmark of landmarks) {
+                ctx.beginPath();
+                ctx.arc(landmark.x * ctx.canvas.width, landmark.y * ctx.canvas.height, style.radius, 0, 2 * Math.PI);
+                ctx.fill();
+            }
+        }
+
+        function drawConnectors(ctx, landmarks, connections, style) {
+            ctx.strokeStyle = style.color;
+            ctx.lineWidth = style.lineWidth;
+            for (const connection of connections) {
+                const start = landmarks[connection.start];
+                const end = landmarks[connection.end];
+                ctx.beginPath();
+                ctx.moveTo(start.x * ctx.canvas.width, start.y * ctx.canvas.height);
+                ctx.lineTo(end.x * ctx.canvas.width, end.y * ctx.canvas.height);
+                ctx.stroke();
+            }
+        }
+
+        createHandLandmarker();
+    </script>
+</body>
+</html>
